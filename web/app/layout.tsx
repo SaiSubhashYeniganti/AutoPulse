@@ -1,17 +1,20 @@
 import "./globals.css";
 import type { Metadata } from "next";
+import { OfflineNotice } from "@/components/OfflineNotice";
 
 export const metadata: Metadata = {
-  title: "Auto Pulse — Daily auto-industry intelligence",
-  description: "AI-aggregated brief on Indian used-car market and competitor moves. Read in 2 minutes.",
+  title: "Auto Pulse is offline",
+  description: "Auto Pulse has been taken offline.",
   robots: { index: false, follow: false }, // private demo build
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
+  void children;
+
   return (
     <html lang="en">
       <body className="font-sans selection:bg-apple-blue/20 selection:text-apple-blue">
-        {children}
+        <OfflineNotice />
       </body>
     </html>
   );

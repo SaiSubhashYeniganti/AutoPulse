@@ -1,10 +1,9 @@
 import Link from "next/link";
-import { getLatestBrief, getYesterdayBrief, type HeroStory } from "@/lib/supabase";
+import { type HeroStory } from "@/lib/supabase";
+import { getLatestBriefStatic, getYesterdayBriefStatic } from "@/lib/static-data";
 import { Nav } from "@/components/Nav";
 import { FeedTabs } from "@/components/FeedTabs";
 import { TimeSegmentControl } from "@/components/TimeSegmentControl";
-
-export const dynamic = "force-dynamic";
 
 function formatDate(d: string): string {
   return new Date(d).toLocaleDateString("en-IN", {
@@ -25,8 +24,8 @@ function formatTime(d: string): string {
 }
 
 export default async function Page() {
-  const today = await getLatestBrief();
-  const yesterday = today ? await getYesterdayBrief(today.brief_date) : null;
+  const today = getLatestBriefStatic();
+  const yesterday = getYesterdayBriefStatic();
 
   if (!today) {
     return (

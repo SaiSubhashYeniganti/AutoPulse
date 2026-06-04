@@ -1,27 +1,14 @@
 import {
-  getCompetitorCounts90d,
-  getCompetitorSummary,
-  getStoriesByCompetitor,
-} from "@/lib/supabase";
+  COMPETITORS,
+  getCompetitorCountsStatic,
+  getCompetitorSummaryStatic,
+  getStoriesByCompetitorStatic,
+} from "@/lib/static-data";
 import { Nav } from "@/components/Nav";
 import { CompetitorsClient } from "./CompetitorsClient";
 
-export const dynamic = "force-dynamic";
-
-const COMPETITORS = [
-  "Cars24",
-  "Spinny",
-  "CarDekho",
-  "Droom",
-  "OLX Autos",
-];
-
-interface PageProps {
-  searchParams?: { c?: string };
-}
-
-export default async function CompetitorsPage({ searchParams }: PageProps) {
-  const counts = await getCompetitorCounts90d();
+export default function CompetitorsPage() {
+  const counts = getCompetitorCountsStatic();
 
   // Cars24 is always pinned at the bottom of the rail — it's "us, not them."
   // Competitors above are sorted by 90-day story volume (most active first),
@@ -33,42 +20,35 @@ export default async function CompetitorsPage({ searchParams }: PageProps) {
   });
   const ranked = [...competitorsOnly, "Cars24"];
 
-  const selected = (searchParams?.c && ranked.includes(searchParams.c))
-    ? searchParams.c
-    : (competitorsOnly[0] ?? "Spinny");
+  const selected = competitorsOnly[0] ?? "Spinny";
 
   const dataMap: Record<string, any> = {};
 
-  await Promise.all(
-    ranked.map(async (c) => {
-      const [stories, weekly, quarterly] = await Promise.all([
-        getStoriesByCompetitor(c, 90),
-        getCompetitorSummary(c, "week"),
-        getCompetitorSummary(c, "quarter"),
-      ]);
-      
-      const cutoff7d = Date.now() - 7 * 24 * 60 * 60 * 1000;
-      // Build a story_id → source URL map so the quarterly event ledger can
-      // link each event back to its primary source article. Cheaper than a
-      // second fetch keyed on the event ids on the client.
-      const storyLinks: Record<string, { url: string | null; source: string | null; title: string }> = {};
-      for (const s of stories) {
-        storyLinks[s.id] = {
-          url: s.primary_source_url ?? null,
-          source: s.primary_source_name ?? null,
-          title: s.title,
-        };
-      }
-      dataMap[c] = {
-        thisWeek: stories.filter((s) => new Date(s.published_at).getTime() >= cutoff7d),
-        archive: stories.filter((s) => new Date(s.published_at).getTime() < cutoff7d),
-        weekly,
-        quarterly,
-        totalCount: stories.length,
-        storyLinks,
+  for (const c of ranked) {
+    const stories = getStoriesByCompetitorStatic(c);
+    const weekly = getCompetitorSummaryStatic(c, "week");
+    const quarterly = getCompetitorSummaryStatic(c, "quarter");
+
+    const cutoff7d = Date.now() - 7 * 24 * 60 * 60 * 1000;
+    // Build a story_id → source URL map so the quarterly event ledger can
+    // link each event back to its primary source article.
+    const storyLinks: Record<string, { url: string | null; source: string | null; title: string }> = {};
+    for (const s of stories) {
+      storyLinks[s.id] = {
+        url: s.primary_source_url ?? null,
+        source: s.primary_source_name ?? null,
+        title: s.title,
       };
-    })
-  );
+    }
+    dataMap[c] = {
+      thisWeek: stories.filter((s) => new Date(s.published_at).getTime() >= cutoff7d),
+      archive: stories.filter((s) => new Date(s.published_at).getTime() < cutoff7d),
+      weekly,
+      quarterly,
+      totalCount: stories.length,
+      storyLinks,
+    };
+  }
 
   return (
     <main className="mx-auto max-w-6xl px-5 sm:px-6 py-12">

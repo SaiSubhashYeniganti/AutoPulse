@@ -4,6 +4,8 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
+    "freeze": "node scripts/freeze-snapshot.mjs",
+    "build:static": "npm run freeze && next build",
     "build": "next build",
     "start": "next start",
     "lint": "next lint",

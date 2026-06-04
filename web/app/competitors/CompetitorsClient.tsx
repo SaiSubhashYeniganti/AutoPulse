@@ -8,11 +8,15 @@ import type {
   EventLedgerSummary,
   LedgerEvent,
   LedgerPattern,
+  StoredSummary,
   ThemedSummary,
 } from "@/lib/supabase";
-import { isEventLedger } from "@/lib/supabase";
 
 type StoryLink = { url: string | null; source: string | null; title: string };
+
+function isEventLedger(s: StoredSummary): s is EventLedgerSummary {
+  return Array.isArray((s as EventLedgerSummary).events);
+}
 
 interface CompetitorData {
   thisWeek: Story[];
