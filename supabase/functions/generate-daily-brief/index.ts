@@ -17,10 +17,9 @@
 //                      No upper cap. Strict no-repeat: any story shown on a
 //                      prior day is excluded.
 //
-//   2. hero_cars24   — Today, CARS24_PRESS + CARS24_PR buckets. Same selection
-//                      rule. Lane uses a 14d trailing window from the upper
-//                      bound because Cars24 self-coverage is naturally sparser
-//                      than market news.
+//   2. hero_cars24   — Today, CARS24_PRESS + CARS24_PR buckets. Same 24h
+//                      anchored window. Unlike the market lane, an updated
+//                      Cars24 story may reappear when a fresh source lands.
 //
 //   3. weekly_recap  — Last 7d, MARKET + COMPETITOR. Selection rule:
 //                        • All HIGH stories
@@ -28,8 +27,7 @@
 //                          with MED-with-implication to reach the floor
 //                      No upper cap. Dedup against today's cluster_ids.
 //
-//   4. weekly_cars24 — Last 14d (matches Cars24 lane window), CARS24_*. Same
-//                      shape as weekly_recap.
+//   4. weekly_cars24 — Last 14d, CARS24_*. Same shape as weekly_recap.
 //
 //   5. still_developing — Compact one-liners for stories that WERE previously a
 //                          hero AND have had new activity since their last
@@ -268,11 +266,12 @@ function projectStory(s: StoryRow) {
 // Build the hero list for one lane.
 // - Market+competitor: anchored 24h (briefAnchor → windowEnd). No widening
 //   on quiet days; we'd otherwise resurface yesterday's news under "Today."
-// - Cars24: 14d trailing from windowEnd. Self-coverage is too sparse for 24h.
+// - Cars24: same anchored 24h window, but prior hero appearances do not
+//   suppress updated self-coverage. The 14d history lives in weekly_cars24.
 async function buildHero(
   supabase: ReturnType<typeof getSupabaseClient>,
   buckets: string[],
-  briefAnchor: Date,        // brief_date 06:05 IST = 00:35 UTC
+  briefAnchor: Date,        // lower bound: (brief_date - 1) 06:05 IST
   windowEnd: Date,          // min(wall-clock now, briefAnchor + 24h)
   previouslyShown: Set<string>,
 ): Promise<{
@@ -283,13 +282,8 @@ async function buildHero(
   quietNote: string | null;
 }> {
   const isCars24Lane = buckets.every((b) => b.startsWith("CARS24_"));
-  const windowHours = isCars24Lane ? 24 * 14 : 24;
-  // Cars24 lane uses a 14d trailing window anchored to windowEnd (because
-  // self-coverage is sparse). Market+competitor lane is anchored to the
-  // brief_date 06:05 IST lower bound — fixed for the day.
-  const windowStart = isCars24Lane
-    ? new Date(windowEnd.getTime() - windowHours * 60 * 60 * 1000)
-    : briefAnchor;
+  const windowHours = 24;
+  const windowStart = briefAnchor;
 
   const pool = await fetchStoriesInWindow(
     supabase,
@@ -297,7 +291,7 @@ async function buildHero(
     windowEnd,
     buckets,
   );
-  const hero = selectHero(pool, previouslyShown);
+  const hero = selectHero(pool, isCars24Lane ? new Set<string>() : previouslyShown);
 
   // "Quiet day" now means literally: zero eligible hero stories in the window.
   // No banner copy — the UI shows an honest empty state and points to
@@ -515,23 +509,20 @@ Deno.serve(async (req) => {
     // idempotent. For brief_date d (IST):
     //   lower bound = (d - 1) 06:05 IST  ── fixed
     //   upper bound = min(wall, d 06:05 IST) ── monotonic, capped at the seal
-    // Manual re-runs after the seal target tomorrow's brief instead of
-    // overwriting a sealed row with a slid window (the previous bug).
+    // Default to the current IST date. The cron fires at 06:05:xx, so using
+    // "next seal" would accidentally create tomorrow's brief a day early.
     //
     // Body: brief_date (YYYY-MM-DD, IST) and as_of (debug override).
     const wall = body.as_of ? new Date(body.as_of) : new Date();
 
-    // Default brief_date = the next 06:05 IST seal at or after wall.
+    // Default brief_date = current calendar date in IST.
     let briefDate: string;
     if (body.brief_date) {
       briefDate = body.brief_date;
     } else {
-      const wallMs = wall.getTime();
-      const wallUtcDate = new Date(wallMs).toISOString().slice(0, 10);
-      const todaySealUtc = new Date(`${wallUtcDate}T00:35:00Z`).getTime();
-      briefDate = wallMs <= todaySealUtc
-        ? wallUtcDate
-        : new Date(todaySealUtc + 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+      briefDate = new Date(wall.getTime() + 5.5 * 60 * 60 * 1000)
+        .toISOString()
+        .slice(0, 10);
     }
 
     const briefSealUtc = new Date(`${briefDate}T00:35:00Z`);
@@ -549,7 +540,7 @@ Deno.serve(async (req) => {
     );
 
     // ── Lane 1: Today — Market & Competitors (default Feed tab) ───────────────
-    // Anchored 24h window: briefAnchor (06:05 IST) → windowEnd.
+    // Anchored 24h window: previous 06:05 IST → current brief_date 06:05 IST.
     const market = await buildHero(
       supabase,
       MARKET_COMPETITOR_BUCKETS,
@@ -559,7 +550,8 @@ Deno.serve(async (req) => {
     );
 
     // ── Lane 2: Today — Cars24 (sub-tab on Feed) ──────────────────────────────
-    // 14d trailing window from windowEnd because Cars24 self-coverage is sparse.
+    // Same 24h window as Today. Updated self-coverage can reappear when a
+    // fresh source lands; the 14d history below excludes today's clusters.
     const cars24 = await buildHero(
       supabase,
       CARS24_BUCKETS,
@@ -576,9 +568,9 @@ Deno.serve(async (req) => {
       ...cars24.hero.map((s) => s.cluster_id),
     ]);
 
-    // Weekly recap windows are trailing from windowEnd: 7d for market, 14d for
-    // Cars24. These are intentionally wall-relative (not anchored to brief_date)
-    // because "this week" is meant to be a rolling recap, not a frozen window.
+    // Recap windows are trailing from windowEnd: 7d for market, 14d for Cars24.
+    // They dedup against today's clusters so a story shown in Today does not
+    // also appear in the recap section.
     const weekStart = new Date(windowEnd.getTime() - 24 * 7 * 60 * 60 * 1000);
     const cars24WeekStart = new Date(
       windowEnd.getTime() - 24 * 14 * 60 * 60 * 1000,
@@ -589,8 +581,8 @@ Deno.serve(async (req) => {
       windowEnd,
       MARKET_COMPETITOR_BUCKETS,
     );
-    // Cars24 weekly uses the same 14-day window as the Cars24 lane. The full
-    // 90-day Cars24 archive lives at /feed/week?tab=cars24.
+    // Cars24 recap uses a 14-day window. The full 90-day Cars24 archive lives
+    // at /feed/week?tab=cars24.
     const weekCars24Pool = await fetchStoriesInWindow(
       supabase,
       cars24WeekStart,

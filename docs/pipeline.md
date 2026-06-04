@@ -208,20 +208,15 @@ Both bounds are **deterministic for that brief_date** — they do not depend
 on wall-clock now. So the May 8 brief always covers `May 7 06:05 IST → May 8
 06:05 IST`, regardless of when the function actually runs.
 
-When the function fires, it figures out which `brief_date` it's targeting:
-- Wall ≤ today's seal (00:35 UTC) → sealing today's brief.
-- Wall > today's seal → would target tomorrow's brief. With the regular
-  schedule this branch is only hit by manual re-runs / backfills — the cron
-  always fires before its own seal — so the production behavior is "morning
-  cron seals today's brief and we're done for the day."
-
-Re-running for an already-sealed brief_date is a safe no-op (the upper
-bound is already at the cap). The lower bound is always fixed, so reruns
-can only ADD stories, never drop one that previously qualified.
+When no `brief_date` is provided, the function targets the current IST
+calendar date. This is intentional: the 06:05 cron usually runs a few seconds
+after the exact seal, and a "next seal" rule would incorrectly create
+tomorrow's brief. Manual re-runs for the same date are safe because the upper
+bound is capped at that date's seal.
 
 **Reads:**
 - Market/competitor stories in the anchored 24h window.
-- Cars24 stories from the last 14d (trailing from upper bound).
+- Cars24 Today stories from the same anchored 24h window.
 - All prior `daily_briefs.hero_stories` and `hero_cars24` (to know what was previously shown).
 - All clusters of previously-shown stories (to detect new activity).
 
@@ -253,7 +248,7 @@ explainable slice of time; multiple runs converge on the same answer.
 
 **Logic — Weekly:**
 1. Market/competitor lane reads the last 7d.
-2. Cars24 lane reads the last 14d and labels the section "Earlier in the last
+2. Cars24 recap reads the last 14d and labels the section "Earlier in the last
    14 days" (the full 90d Cars24 archive is a separate page).
 3. Dedup against today's hero cluster IDs.
 4. Include all HIGH stories. If fewer than `WEEKLY_RECAP_MIN=5` HIGH stories
